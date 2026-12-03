@@ -113,7 +113,7 @@
 </div>
 
 <script>
-const VERSION = "١", VERSIONS = { "١": "٣-١٢-٢٠٢٦" };
+const VERSION = "٢", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -129,7 +129,11 @@ const fmtSize = n => n > 1048576 ? (n/1048576).toFixed(1) + " ميجا" : Math.m
 $("ver").onclick = () => alert("نسخة " + VERSION + " — " + VERSIONS[VERSION]);
 $("token").value = ls.get("tg_token") || "";
 $("chat").value = ls.get("tg_chat") || "";
-$("token").onchange = () => ls.set("tg_token", $("token").value.trim());
+$("token").onchange = () => {
+  const t = $("token").value.trim(), old = ls.get("tg_token") || "";
+  ls.set("tg_token", t);
+  if (t && old && t !== old) { $("chat").value = ""; ls.set("tg_chat", ""); setupMsg("التوكن اتغير. اضغط «جلب رقم المحادثة» تاني — الرقم بيختلف من بوت لبوت.", "warn"); }
+};
 $("chat").onchange = () => ls.set("tg_chat", $("chat").value.trim());
 $("hashDup").checked = ls.get("tg_hashdup") !== "0";
 $("hashDup").onchange = () => ls.set("tg_hashdup", $("hashDup").checked ? "1" : "0");
@@ -143,21 +147,39 @@ async function tg(method, body) {
 }
 function setupMsg(t, c) { $("setupMsg").textContent = t; $("setupMsg").className = "msg " + (c || ""); }
 
+// تليجرام بيرجّع رسايل إنجليزي جاهزة؛ بنحوّلها لسبب واضح بالمصري.
+function tgErr(j, bot) {
+  const d = String((j && j.description) || "").toLowerCase(), code = (j && j.error_code) || 0;
+  const b = bot ? "@" + bot : "البوت";
+  if (code === 401 || d.includes("unauthorized")) return "التوكن غلط أو ملغي. انسخه تاني من BotFather (المسافة أو حرف ناقص بتخليه مرفوض).";
+  if (code === 404 || d.includes("not found")) return "التوكن مش كامل — لازم يكون على شكل 123456789:AA... راجعه من BotFather.";
+  if (d.includes("chat not found")) return "الرقم ده مش رقم محادثة مع " + b + ". رقم المحادثة بيختلف من بوت لبوت: ابعت أي رسالة لـ" + b + " الأول، وبعدين اضغط «جلب رقم المحادثة».";
+  if (d.includes("bot was blocked")) return "إنت عامل حظر لـ" + b + ". افتحه في تليجرام واضغط /start وجرّب تاني.";
+  if (d.includes("user is deactivated")) return "الحساب اللي بيبعت للبوت مقفول.";
+  if (d.includes("bot can't initiate") || d.includes("chat not found")) return "لازم إنت اللي تبدأ المحادثة مع " + b + " — ابعتله /start الأول.";
+  if (d.includes("too many requests") || code === 429) return "تليجرام رافض مؤقتًا (طلبات كتير). استنى دقيقة وجرّب.";
+  if (d.includes("wrong file identifier") || d.includes("webhook")) return "فيه إعداد مشكلة في البوت: " + (j.description || "");
+  return (j && j.description) ? "تليجرام رفض الطلب: " + j.description : "مش قادر أوصل لتليجرام. اتأكد من النت.";
+}
+
 $("getChat").onclick = async () => {
   setupMsg("جاري البحث…");
   try {
+    const me = await tg("getMe");
+    const bot = (me && me.ok && me.result && me.result.username) || "";
+    if (!me.ok) { setupMsg(tgErr(me, ""), "err"); return; }
     const j = await tg("getUpdates", new URLSearchParams({ allowed_updates: '["message"]', offset: "-1", limit: "5" }));
-    if (!j.ok) throw new Error(j.description);
+    if (!j.ok) { setupMsg(tgErr(j, bot), "err"); return; }
     const chats = {};
     for (const u of j.result) {
       const c = (u.message || u.edited_message || {}).chat;
       if (c && c.id) chats[c.id] = c.first_name || c.title || String(c.id);
     }
     const ids = Object.keys(chats);
-    if (!ids.length) { setupMsg("ملقيتش محادثة. افتح @gipril1bot وابعتله أي رسالة، وبعدين جرّب تاني.", "warn"); return; }
+    if (!ids.length) { setupMsg("التوكن بتاع البوت @" + (bot || "?") + " ومفيش رسالة وصلتله. افتح @" + (bot || "البوت") + " في تليجرام وابعتله /start، وبعدين جرّب تاني.", "warn"); return; }
     const id = ids[ids.length - 1];
     $("chat").value = id; ls.set("tg_chat", id);
-    setupMsg(`تمام: المحادثة «${chats[id]}»`, "ok");
+    setupMsg(`تمام: المحادثة «${chats[id]}» مع البوت @${bot}`, "ok");
   } catch (e) { setupMsg("خطأ: " + e.message, "err"); }
 };
 
@@ -165,14 +187,16 @@ $("test").onclick = async () => {
   setupMsg("جاري التجربة…");
   try {
     const me = await tg("getMe");
-    if (!me.ok) throw new Error("التوكن غلط: " + me.description);
+    if (!me.ok) { setupMsg(tgErr(me, ""), "err"); return; }
+    const bot = (me.result && me.result.username) || "";
     const chat = $("chat").value.trim();
-    if (!chat) throw new Error("اضغط «جلب رقم المحادثة» الأول.");
+    if (!chat) { setupMsg("اكتب رقم المحادثة، أو اضغط «جلب رقم المحادثة» الأول.", "err"); return; }
+    if (!/^-?\d+$/.test(chat)) { setupMsg("رقم المحادثة لازم يكون أرقام بس (مثل 123456789). اللي مكتوب مش رقم.", "err"); return; }
     const m = await tg("sendMessage", new URLSearchParams({ chat_id: chat, text: "✅ الاتصال تمام — البرنامج شغال." }));
-    if (!m.ok) throw new Error("مش قادر أبعت رسالة: " + m.description);
+    if (!m.ok) { setupMsg("التوكن سليم (البوت @" + bot + ") لكن: " + tgErr(m, bot), "err"); return; }
     ls.set("tg_token", $("token").value.trim()); ls.set("tg_chat", chat);
-    setupMsg(`الاتصال تمام ✓ البوت @${me.result.username} → المحادثة ${chat}`, "ok");
-  } catch (e) { setupMsg(e.message, "err"); }
+    setupMsg(`الاتصال تمام ✓ البوت @${bot} → المحادثة ${chat}`, "ok");
+  } catch (e) { setupMsg(e.message === "Failed to fetch" ? "مفيش نت أو تليجرام مش متاح من الشبكة دي." : ("خطأ: " + e.message), "err"); }
 };
 
 let dirHandle = null, files = [], doneMap = {}, running = false, failed = [];
