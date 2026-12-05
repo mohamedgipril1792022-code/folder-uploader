@@ -42,7 +42,7 @@
 <div class="wrap">
   <header>
     <h1>رفع فولدر لبوت تليجرام</h1>
-    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ١ · ٣-١٢-٢٠٢٦</span>
+    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٣ · ٥-١٢-٢٠٢٦</span>
   </header>
 
   <div class="card">
@@ -67,7 +67,7 @@
       <button class="btn-sec" id="pick">اختيار الفولدر</button>
       <span id="folderName" class="muted">لم يتم اختيار فولدر</span>
     </div>
-    <div class="hint">بياخد الفولدر بكل الفولدرات الفرعية. ملفات الويندوز المؤقتة (اللي بتبدأ بـ ~$) بتتخطى.</div>
+    <div class="hint">بياخد الفولدر بكل الفولدرات الفرعية. ملفات الويندوز المؤقتة (اللي بتبدأ بـ ~$) بتتخطى.<br>ملاحظة: حد تيليجرام نفسه ٥٠ ميجا للملف الواحد للبوتات — أي ملف أكبر مش هيتقبل، وبيتعرض تحت لوحده.</div>
     <label class="chk"><input type="checkbox" id="hashDup" checked> تخطي التكرار بالبصمة (hash) — نفس الملف بصيغة أو اسم تاني ما يترفعش مرتين</label>
     <div class="stats" id="stats" style="display:none">
       <div class="stat"><b id="sTotal">٠</b><span>كل الملفات</span></div>
@@ -76,6 +76,15 @@
       <div class="stat"><b id="sBig">٠</b><span>أكبر من ٥٠ ميجا</span></div>
     </div>
     <div class="msg" id="sumMsg"></div>
+    <div class="msg err" id="logWarn" style="display:none"></div>
+    <div class="row" id="allowRow" style="display:none;margin-top:10px">
+      <button class="btn-sec" id="allowFresh">أعرف إن ده فولدر جديد — ارفع الكل</button>
+    </div>
+    <div id="bigBox" style="display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+      <h2 style="font-size:15px;margin:0 0 8px">ملفات أكبر من ٥٠ ميجا (حد تيليجرام — مش هتترفع)</h2>
+      <ul id="bigList" style="list-style:none;margin:0;padding:0;font-size:14px;line-height:1.9"></ul>
+      <div class="row" style="margin-top:8px"><button class="btn-sec" id="exportBig">⬇️ صدّر القايمة (txt)</button></div>
+    </div>
   </div>
 
   <div class="card">
@@ -113,7 +122,7 @@
 </div>
 
 <script>
-const VERSION = "٢", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال" };
+const VERSION = "٣", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -217,12 +226,16 @@ async function sha256(file) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+let logFileFound = false, logEntries = 0, freshOk = false;
 async function readLog() {
   doneMap = {};
+  logFileFound = false; logEntries = 0;
   try { Object.assign(doneMap, JSON.parse(ls.get("tg_done_" + dirHandle.name) || "{}")); } catch(e) {}
   try {
     const fh = await dirHandle.getFileHandle(LOG_FILE);
-    Object.assign(doneMap, JSON.parse(await (await fh.getFile()).text()));
+    const obj = JSON.parse(await (await fh.getFile()).text());
+    logFileFound = true; logEntries = Object.keys(obj || {}).length;
+    Object.assign(doneMap, obj);
   } catch(e) {}
 }
 async function saveLog() {
@@ -252,16 +265,43 @@ $("pick").onclick = async () => {
     files.push({ ...f, size: file.size, mtime: file.lastModified, hash: "" });
   }
   files.sort((a, b) => a.path.localeCompare(b.path, "ar") || a.name.localeCompare(b.name, "ar"));
-  await readLog(); rebuildHashes(); refreshStats();
+  await readLog(); rebuildHashes(); refreshStats(); checkLog();
   $("folderName").textContent = dirHandle.name + " — " + toArab(files.length) + " ملف";
   $("stats").style.display = "grid";
+};
+
+// السجل ضايع = رفع من الأول من غير ما حد يقصد: نوقف ونقول، ما نرفعش أعمى
+function checkLog() {
+  const empty = Object.keys(doneMap).length === 0 && files.length > 0;
+  freshOk = !empty;
+  const w = $("logWarn");
+  if (empty) {
+    w.className = "msg err";
+    w.innerHTML = "⚠ مفيش سجل رفع في الفولدر ده — لا ملف «" + LOG_FILE + "» ولا سجل محفوظ في المتصفح.<br>" +
+      "لو الفولدر ده اترفع قبل كده، يبقى السجل ضاع: رجّع ملف «" + LOG_FILE + "» جنب الملفات (أو استخدم «" + INDEX_FILE + "» اللي اتولد قبل كده) واختار الفولدر تاني. <b>مش هرفع حاجة من غير ما تقرر.</b>";
+    w.style.display = "";
+    $("allowRow").style.display = "";
+    $("start").disabled = true;
+  } else {
+    w.style.display = "none";
+    $("allowRow").style.display = "none";
+    $("start").disabled = !files.some(f => !isDone(f) && f.size <= MAX_SIZE);
+  }
+}
+$("allowFresh").onclick = () => {
+  freshOk = true;
+  const w = $("logWarn");
+  w.className = "msg warn";
+  w.innerHTML = "تمام — هيرفع كل حاجة من الأول لأنك أكدت إن الفولدر جديد. (لو ده غلط، اقفل الصفحة وارجع السجل قبل ما تبدأ.)";
+  $("allowRow").style.display = "none";
   $("start").disabled = !files.some(f => !isDone(f) && f.size <= MAX_SIZE);
 };
 
 function refreshStats() {
   rebuildHashes();
   const done = files.filter(f => isDone(f)).length;
-  const big = files.filter(f => f.size > MAX_SIZE && !isDone(f)).length;
+  const bigFiles = files.filter(f => f.size > MAX_SIZE && !isDone(f));
+  const big = bigFiles.length;
   $("sTotal").textContent = toArab(files.length);
   $("sDone").textContent = toArab(done);
   $("sLeft").textContent = toArab(files.length - done - big);
@@ -269,7 +309,28 @@ function refreshStats() {
   $("bar").style.width = (files.length ? done / files.length * 100 : 0) + "%";
   $("sumMsg").textContent = files.length ? `فيه ${toArab(files.length - done - big)} ملف جديد و${toArab(done)} مرفوعين قبل كده` : "";
   $("sumMsg").className = "msg muted";
+  if (big) {
+    $("bigBox").style.display = "";
+    const ul = $("bigList"); ul.innerHTML = "";
+    bigFiles.forEach(f => {
+      const li = document.createElement("li");
+      li.textContent = "✗ " + (f.path ? f.path + " / " : "") + f.name + " — " + fmtSize(f.size);
+      ul.appendChild(li);
+    });
+  } else {
+    $("bigBox").style.display = "none";
+  }
 }
+$("exportBig").onclick = () => {
+  const bigFiles = files.filter(f => f.size > MAX_SIZE && !isDone(f));
+  if (!bigFiles.length) return;
+  const lines = bigFiles.map(f => (f.path ? f.path + " / " : "") + f.name + "\t" + (f.size / 1048576).toFixed(1) + " ميجا");
+  const txt = "ملفات أكبر من ٥٠ ميجا (حد تيليجرام) — " + toArab(bigFiles.length) + " ملف\n\n" + lines.join("\n") + "\n";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + txt], { type: "text/plain;charset=utf-8" }));
+  a.download = "ملفات-أكبر-من-50-ميجا.txt";
+  document.body.appendChild(a); a.click(); a.remove();
+};
 function addLog(t, c) {
   const li = document.createElement("li"); li.textContent = t; if (c) li.className = c;
   $("log").prepend(li);
@@ -402,6 +463,7 @@ async function uploadQueue(queue) {
 
 $("start").onclick = () => {
   rebuildHashes();
+  if (!freshOk) { checkLog(); return; }
   const queue = files.filter(f => !isDone(f) && f.size <= MAX_SIZE);
   uploadQueue(queue);
 };
@@ -422,6 +484,7 @@ setInterval(() => {
     lastNight = today; ls.set("tg_night_last", today);
     $("nightMsg").textContent = "بدأ الرفع الليلي…"; $("nightMsg").className = "msg";
     rebuildHashes();
+    if (!freshOk) { $("nightMsg").textContent = "الرفع الليلي متوقف: مفيش سجل رفع — اختار الفولدر واقرأ التحذير الأول."; $("nightMsg").className = "msg err"; return; }
     const queue = files.filter(f => !isDone(f) && f.size <= MAX_SIZE);
     if (queue.length) uploadQueue(queue);
     else { $("nightMsg").textContent = "مفيش جديد في الفولدر النهارده."; $("nightMsg").className = "msg muted"; }
