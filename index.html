@@ -42,7 +42,7 @@
 <div class="wrap">
   <header>
     <h1>رفع فولدر لبوت تليجرام</h1>
-    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٥ · ٥-١٢-٢٠٢٦</span>
+    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٨ · ٥-١٢-٢٠٢٦</span>
   </header>
 
   <div class="card">
@@ -76,6 +76,8 @@
       <div class="stat"><b id="sBig">٠</b><span>أكبر من ٥٠ ميجا</span></div>
     </div>
     <div class="msg" id="sumMsg"></div>
+    <div class="hint" id="sumCheck" style="margin-top:4px"></div>
+    <div class="hint" id="bigTop" style="margin-top:2px"></div>
     <div class="msg err" id="logWarn" style="display:none"></div>
     <div class="row" id="allowRow" style="display:none;margin-top:10px">
       <button class="btn-sec" id="allowFresh">أعرف إن ده فولدر جديد — ارفع الكل</button>
@@ -89,6 +91,10 @@
       <h2 style="font-size:15px;margin:0 0 8px">ملفات أكبر من ٥٠ ميجا (حد تيليجرام — مش هتترفع)</h2>
       <ul id="bigList" style="list-style:none;margin:0;padding:0;font-size:14px;line-height:1.9"></ul>
       <div class="row" style="margin-top:8px"><button class="btn-sec" id="exportBig">⬇️ صدّر القايمة (txt)</button></div>
+    </div>
+    <div id="unsizedBox" style="display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+      <h2 style="font-size:15px;margin:0 0 8px">ملفات مش قادر أقرا حجمها (مش هتترفع)</h2>
+      <ul id="unsizedList" style="list-style:none;margin:0;padding:0;font-size:14px;line-height:1.9"></ul>
     </div>
   </div>
 
@@ -127,7 +133,7 @@
 </div>
 
 <script>
-const VERSION = "٥", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص" };
+const VERSION = "٨", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص", "٦": "٥-١٢-٢٠٢٦ — عدّاد واحد للخانات كلها + سطر جمع", "٧": "٥-١٢-٢٠٢٦ — حجم الملف بالبايت والحجم الظاهر، وملفات مش مقروءة تتعرض لوحدها", "٨": "٥-١٢-٢٠٢٦ — فحص الحجم بالسالب/الرقم، وأكبر ٥ ملفات ظاهرة" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -260,18 +266,31 @@ function isDone(f) {
   return $("hashDup").checked && f.hash && doneHashes.has(f.hash);
 }
 
+// قراءة الفولدر في مكان واحد. الحجم بيتقري من الملف نفسه (File.size بالبايت)؛
+// لو الملف مش مقروء (نسخة سحابية مثلًا) بيتسجل «مش معروف» ومايتحسبش كبير ولا يترفع.
+async function scanFolder(dir) {
+  files = []; failed = []; $("retryBox").style.display = "none";
+  for await (const f of walk(dir, "")) {
+    let size = null, mtime = 0, sizeErr = "";
+    try {
+      const file = await f.h.getFile();
+      const n = Number(file.size);                       // بايت، من الملف نفسه
+      if (isFinite(n) && n >= 0) size = n;
+      else sizeErr = "الحجم مش رقم صالح (" + String(file.size) + ")";
+      mtime = file.lastModified || 0;
+    } catch(e) { sizeErr = (e && e.message) ? e.message : "الملف مش مقروء"; }
+    files.push({ ...f, size: size, mtime: mtime, hash: "", sizeErr: sizeErr });
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path, "ar") || a.name.localeCompare(b.name, "ar"));
+  await readLog(); rebuildHashes(); refreshStats(); checkLog();
+  return files.length;
+}
 $("pick").onclick = async () => {
   if (!window.showDirectoryPicker) { alert("افتح الصفحة بـ Microsoft Edge أو Google Chrome."); return; }
   try { dirHandle = await window.showDirectoryPicker({ id: "tg-folder", mode: "readwrite" }); } catch(e) { return; }
   $("folderName").textContent = dirHandle.name + " — جاري العد…"; $("folderName").className = "";
-  files = []; failed = []; $("retryBox").style.display = "none";
-  for await (const f of walk(dirHandle, "")) {
-    const file = await f.h.getFile();
-    files.push({ ...f, size: file.size, mtime: file.lastModified, hash: "" });
-  }
-  files.sort((a, b) => a.path.localeCompare(b.path, "ar") || a.name.localeCompare(b.name, "ar"));
-  await readLog(); rebuildHashes(); refreshStats(); checkLog();
-  $("folderName").textContent = dirHandle.name + " — " + toArab(files.length) + " ملف";
+  const n = await scanFolder(dirHandle);
+  $("folderName").textContent = dirHandle.name + " — " + toArab(n) + " ملف";
   $("stats").style.display = "grid";
 };
 
@@ -355,35 +374,70 @@ $("idxPick").onchange = async () => {
   $("idxPick").value = "";
 };
 
+// كل ملف بيقع في خانة واحدة بس: مرفوع قبل كده / أكبر من الحد / هيتترفع.
+// الرقم اللي في الخانات والطابور والرسالة كلهم من هنا، فمستحيل يتناقضوا.
+function statsOf() {
+  const bigFiles = [], leftFiles = [], unsized = [];
+  let done = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (isDone(f)) { done++; continue; }
+    if (typeof f.size !== "number") { unsized.push(f); continue; }   // مش معروف الحجم — مش كبير ولا هيتترفع
+    if (f.size > MAX_SIZE) { bigFiles.push(f); continue; }
+    leftFiles.push(f);
+  }
+  return { total: files.length, done: done, big: bigFiles.length, left: leftFiles.length,
+           unsizedCount: unsized.length, bigFiles: bigFiles, leftFiles: leftFiles, unsized: unsized };
+}
+function mbText(bytes) { return (bytes / 1048576).toFixed(2) + " ميجا"; }
+function bytesText(bytes) { return String(bytes).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
 function refreshStats() {
   rebuildHashes();
-  const done = files.filter(f => isDone(f)).length;
-  const bigFiles = files.filter(f => f.size > MAX_SIZE && !isDone(f));
-  const big = bigFiles.length;
-  $("sTotal").textContent = toArab(files.length);
-  $("sDone").textContent = toArab(done);
-  $("sLeft").textContent = toArab(files.length - done - big);
-  $("sBig").textContent = toArab(big);
-  $("bar").style.width = (files.length ? done / files.length * 100 : 0) + "%";
-  $("sumMsg").textContent = files.length ? `فيه ${toArab(files.length - done - big)} ملف جديد و${toArab(done)} مرفوعين قبل كده` : "";
+  const s = statsOf();
+  $("sTotal").textContent = toArab(s.total);
+  $("sDone").textContent = toArab(s.done);
+  $("sLeft").textContent = toArab(s.left);
+  $("sBig").textContent = toArab(s.big);
+  $("bar").style.width = (s.total ? s.done / s.total * 100 : 0) + "%";
+  $("sumMsg").textContent = s.total ? `فيه ${toArab(s.left)} ملف جديد و${toArab(s.done)} مرفوعين قبل كده` : "";
   $("sumMsg").className = "msg muted";
-  if (big) {
-    $("bigBox").style.display = "";
-    const ul = $("bigList"); ul.innerHTML = "";
-    bigFiles.forEach(f => {
+  if (s.total) {
+    const sum = s.done + s.big + s.unsizedCount + s.left;
+    const ok = sum === s.total;
+    $("sumCheck").textContent = toArab(s.done) + " + " + toArab(s.big) + (s.unsizedCount ? " + " + toArab(s.unsizedCount) + " (مش مقروء)" : "") + " + " + toArab(s.left) + " = " + toArab(s.total) + (ok ? " ✓" : " — فيه فرق، ابعتلي الصورة");
+    $("sumCheck").className = "hint" + (ok ? "" : " err");
+  } else { $("sumCheck").textContent = ""; }
+  // أكبر ٥ ملفات في الفولدر — عشان أي رقم غلط في الحجم يبان فورًا
+  const sized = files.filter(f => typeof f.size === "number").sort((a, b) => b.size - a.size).slice(0, 5);
+  $("bigTop").textContent = sized.length ? "أكبر ٥ ملفات: " + sized.map(f => f.name + " — " + mbText(f.size) + " (" + bytesText(f.size) + " بايت)").join(" · ") : "";
+  // الأكبر من الحد: بالاسم والحجم بالظبط (ميجا وبايت) عشان تشوف بنفسك
+  const ul = $("bigList"); ul.innerHTML = "";
+  if (s.big > 0) {
+    s.bigFiles.forEach(f => {
       const li = document.createElement("li");
-      li.textContent = "✗ " + (f.path ? f.path + " / " : "") + f.name + " — " + fmtSize(f.size);
+      li.textContent = "✗ " + (f.path ? f.path + " / " : "") + f.name + " — " + mbText(f.size) + " (" + bytesText(f.size) + " بايت)";
       ul.appendChild(li);
     });
-  } else {
-    $("bigBox").style.display = "none";
-  }
+    $("bigBox").style.display = "";
+  } else { $("bigBox").style.display = "none"; }
+  // اللي مش مقروء: بيتقال صريح، مايتحسبش كبير
+  const uu = $("unsizedList"); uu.innerHTML = "";
+  if (s.unsizedCount > 0) {
+    s.unsized.forEach(f => {
+      const li = document.createElement("li");
+      li.textContent = "؟ " + (f.path ? f.path + " / " : "") + f.name + " — مش قادر أقرا حجمه" + (f.sizeErr ? " (" + f.sizeErr + ")" : "");
+      uu.appendChild(li);
+    });
+    $("unsizedBox").style.display = "";
+  } else { $("unsizedBox").style.display = "none"; }
+  return s;
 }
 $("exportBig").onclick = () => {
-  const bigFiles = files.filter(f => f.size > MAX_SIZE && !isDone(f));
-  if (!bigFiles.length) return;
-  const lines = bigFiles.map(f => (f.path ? f.path + " / " : "") + f.name + "\t" + (f.size / 1048576).toFixed(1) + " ميجا");
-  const txt = "ملفات أكبر من ٥٠ ميجا (حد تيليجرام) — " + toArab(bigFiles.length) + " ملف\n\n" + lines.join("\n") + "\n";
+  const s = statsOf();
+  if (!s.big && !s.unsizedCount) return;
+  const lines = s.bigFiles.map(f => "✗ " + (f.path ? f.path + " / " : "") + f.name + "\t" + mbText(f.size) + "\t" + f.size + " بايت");
+  s.unsized.forEach(f => lines.push("؟ " + (f.path ? f.path + " / " : "") + f.name + "\tمش مقروء" + (f.sizeErr ? " (" + f.sizeErr + ")" : "")));
+  const txt = "ملفات مش هتترفع — " + toArab(s.big) + " أكبر من ٥٠ ميجا، و" + toArab(s.unsizedCount) + " مش مقروء\n(حد تيليجرام: " + MAX_SIZE + " بايت)\n\n" + lines.join("\n") + "\n";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff" + txt], { type: "text/plain;charset=utf-8" }));
   a.download = "ملفات-أكبر-من-50-ميجا.txt";
@@ -520,9 +574,8 @@ async function uploadQueue(queue) {
 }
 
 $("start").onclick = () => {
-  rebuildHashes();
   if (!freshOk) { checkLog(); return; }
-  const queue = files.filter(f => !isDone(f) && f.size <= MAX_SIZE);
+  const queue = refreshStats().leftFiles;
   uploadQueue(queue);
 };
 $("retryBtn").onclick = () => { const q = failed.slice(); failed = []; $("retryBox").style.display = "none"; uploadQueue(q); };
@@ -541,9 +594,8 @@ setInterval(() => {
   if (hm === $("nightAt").value && lastNight !== today) {
     lastNight = today; ls.set("tg_night_last", today);
     $("nightMsg").textContent = "بدأ الرفع الليلي…"; $("nightMsg").className = "msg";
-    rebuildHashes();
     if (!freshOk) { $("nightMsg").textContent = "الرفع الليلي متوقف: مفيش سجل رفع — اختار الفولدر واقرأ التحذير الأول."; $("nightMsg").className = "msg err"; return; }
-    const queue = files.filter(f => !isDone(f) && f.size <= MAX_SIZE);
+    const queue = refreshStats().leftFiles;
     if (queue.length) uploadQueue(queue);
     else { $("nightMsg").textContent = "مفيش جديد في الفولدر النهارده."; $("nightMsg").className = "msg muted"; }
   }
