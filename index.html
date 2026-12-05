@@ -42,7 +42,7 @@
 <div class="wrap">
   <header>
     <h1>رفع فولدر لبوت تليجرام</h1>
-    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ١٠ · ٥-١٢-٢٠٢٦</span>
+    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ١٢ · ٥-١٢-٢٠٢٦</span>
   </header>
 
   <div class="card">
@@ -86,6 +86,11 @@
     <div class="row" id="rebuildRow" style="display:none;margin-top:10px">
       <button class="btn-sec" id="rebuildLog">📑 ابنِ سجل الرفع من فهرس الملفات</button>
       <input type="file" id="idxPick" accept=".html,text/html" style="display:none">
+    </div>
+    <div class="row" id="logIoRow" style="margin-top:10px">
+      <button class="btn-sec" id="logExport">صدّر سجل الرفع (JSON)</button>
+      <button class="btn-sec" id="logImportBtn">استورد سجل رفع (JSON)</button>
+      <input type="file" id="logImport" accept=".json,application/json" style="display:none">
     </div>
     <div class="msg" id="rebuildMsg"></div>
     <div id="bigBox" style="display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
@@ -141,7 +146,7 @@
 </div>
 
 <script>
-const VERSION = "١٠", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص", "٦": "٥-١٢-٢٠٢٦ — عدّاد واحد للخانات كلها + سطر جمع", "٧": "٥-١٢-٢٠٢٦ — حجم الملف بالبايت والحجم الظاهر، وملفات مش مقروءة تتعرض لوحدها", "٨": "٥-١٢-٢٠٢٦ — فحص الحجم بالسالب/الرقم، وأكبر ٥ ملفات ظاهرة" };
+const VERSION = "١٢", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص", "٦": "٥-١٢-٢٠٢٦ — عدّاد واحد للخانات كلها + سطر جمع", "٧": "٥-١٢-٢٠٢٦ — حجم الملف بالبايت والحجم الظاهر، وملفات مش مقروءة تتعرض لوحدها", "٨": "٥-١٢-٢٠٢٦ — فحص الحجم بالسالب/الرقم، وأكبر ٥ ملفات ظاهرة" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -306,7 +311,7 @@ async function saveLog() {
 }
 
 let doneHashes = new Set();
-let byNameSize = new Map(), byName = new Map(), doneDiag = { migrated: 0 };
+let byNameSize = new Map(), byName = new Map();
 function rebuildHashes() { doneHashes = new Set(Object.values(doneMap).map(r => r.hash).filter(Boolean)); buildDoneIndex(); }
 
 // فهرس السجل بأكتر من شكل: مسار+حجم (الأساسي)، اسم+حجم، واسم لوحده.
@@ -326,45 +331,67 @@ function buildDoneIndex() {
     byName.get(nm).push(k);
   }
 }
-// بيرجّع false أو { how, key } — how: path | ns | nm | hash
-function isDone(f, used) {
-  const exact = keyOf(f.path + "/" + f.name, f.size);
-  if (doneMap[exact]) { if (used) used.add(exact); return { how: "path", key: exact }; }
-  if ($("hashDup") && $("hashDup").checked && f.hash && doneHashes.has(f.hash)) return { how: "hash", key: "" };
-  const pick = (arr, checkSize) => {
-    if (!arr) return null;
-    for (const k of arr) {
-      if (used && used.has(k)) continue;
-      if (checkSize) {
-        const rec = doneMap[k] || {};
-        if (rec.size != null && f.size != null && Number(rec.size) !== Number(f.size)) continue;
-      }
-      return k;
-    }
-    return null;
-  };
-  let k = pick(byNameSize.get(f.name + "|" + f.size), false);
-  if (k) { if (used) used.add(k); return { how: "ns", key: k }; }
-  k = pick(byName.get(f.name), true);
-  if (k) { if (used) used.add(k); return { how: "nm", key: k }; }
-  return false;
-}
-// ترحيل: أي ملف اتطابق بالاسم بس، بنكتب له مفتاح المسار الصح كمان — السجل القديم بيفضل زي ما هو
-function migrateDone() {
-  const used = new Set(); let n = 0;
-  for (const f of files) {
-    const exact = keyOf(f.path + "/" + f.name, f.size);
-    if (doneMap[exact]) { used.add(exact); continue; }
-    const m = isDone(f, used);
-    if (m && m.key && (m.how === "ns" || m.how === "nm")) {
-      const rec = doneMap[m.key] || {};
-      doneMap[exact] = { ...rec, name: f.name, path: f.path, size: f.size, mtime: f.mtime, migratedFrom: m.key };
-      n++;
-    }
+// ── المطابقة: مرفوع = نفس المسار النسبي + نفس الحجم بالظبط. خلاص.
+// أي شكل تاني (اسم+حجم في مسار تاني، نفس المسار بحجم مختلف، اسم من غير حجم مسجّل)
+// ده اقتراح بس: بيتعرض للمستخدم، ومايتحسبش مرفوع، ومايتكتبش في السجل.
+let assumedDone = new Set();     // تأكيد المستخدم في الجلسة دي بس — مش بيتكتب في السجل
+function suggestFor(f) {
+  const prefix = f.path + "/" + f.name + "|";
+  for (const k of Object.keys(doneMap)) {
+    if (k.startsWith(prefix)) return { key: k, why: "نفس المسار بس الحجم المسجّل مختلف" };
   }
-  doneDiag.migrated = n;
-  if (n) buildDoneIndex();
-  return n;
+  const ns = byNameSize.get(f.name + "|" + f.size);
+  if (ns && ns.length) return { key: ns[0], why: "نفس الاسم والحجم في مسار تاني" };
+  const nn = byName.get(f.name);
+  if (nn) for (const k of nn) {
+    const rec = doneMap[k] || {};
+    if (rec.size == null || rec.size === "") return { key: k, why: "السجل فيه نفس الاسم من غير حجم مسجّل" };
+  }
+  return null;
+}
+// { kind:"done", how, key } | { kind:"suggest", key, why } | false
+function matchOf(f) {
+  const exact = keyOf(f.path + "/" + f.name, f.size);
+  if (assumedDone.has(exact)) return { kind: "done", how: "assumed", key: exact };
+  if (doneMap[exact]) return { kind: "done", how: "path", key: exact };
+  if ($("hashDup") && $("hashDup").checked && f.hash && doneHashes.has(f.hash)) return { kind: "done", how: "hash", key: "" };
+  const s = suggestFor(f);
+  return s ? { kind: "suggest", key: s.key, why: s.why } : false;
+}
+function isDone(f) { const m = matchOf(f); return !!(m && m.kind === "done"); }
+function renderUnres(s) {
+  let box = $("unresBox");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "unresBox";
+    box.style.cssText = "display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:12px";
+    box.innerHTML = '<h2>ملفات ممكن تكون اترفعت قبل كده — محتاجة تأكيد</h2>' +
+      '<div class="hint" style="margin-top:0">دول <b>مش</b> محسوبين مرفوعين ومش هيتخطّوا: هيتحسبوا ضمن اللي هيتترفع. السجل مش بيتكتب فيه حاجة أثناء القراءة. لو إنت متأكد إنهم اترفعوا، اضغط الزرار — الحساب ده للجلسة دي بس.</div>' +
+      '<div class="row"><button class="btn-sec" id="unresAssume">اعتبرها مرفوعة (المرة دي)</button><button class="btn-sec" id="unresTxt">نزّل القايمة (txt)</button></div>' +
+      '<ul id="unresList" style="list-style:none;margin:8px 0 0;padding:0;font-size:14px;line-height:1.9;overflow-wrap:anywhere;word-break:break-word"></ul>';
+    const anchor = $("unsizedBox") || $("bigBox");
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(box, anchor.nextSibling);
+    else document.body.appendChild(box);
+    $("unresAssume").onclick = () => {
+      if (!curUnres.length) return;
+      if (!confirm("هيتحسبوا مرفوعين في الجلسة دي بس، ومش هيتكتب في السجل. تمام؟")) return;
+      curUnres.forEach(u => assumedDone.add(keyOf(u.f.path + "/" + u.f.name, u.f.size)));
+      refreshStats();
+    };
+    $("unresTxt").onclick = () => {
+      if (!curUnres.length) { alert("مفيش حاجة."); return; }
+      const lines = curUnres.map((u, i) => `${i + 1}) ${u.f.path ? u.f.path + " / " : ""}${u.f.name} | ${fmtSize(u.f.size)} (${u.f.size} بايت) | ${u.why} | مدخل السجل: ${u.key}`);
+      dl("ملفات_محتاجة_تأكيد_" + Date.now() + ".txt", "ملفات ممكن تكون اترفعت قبل كده — مش محسوبة مرفوعة\n\n" + lines.join("\n") + "\n");
+    };
+  }
+  const ul = $("unresList"); ul.innerHTML = "";
+  (s.unresolved || []).forEach(u => {
+    const li = document.createElement("li");
+    li.textContent = "؟ " + (u.f.path ? u.f.path + " / " : "") + u.f.name + " — " + fmtSize(u.f.size) + " — " + u.why;
+    ul.appendChild(li);
+  });
+  box.style.display = (s.unresolvedCount ? "" : "none");
+  $("unresAssume").style.display = assumedDone.size ? "none" : "";
 }
 
 // قراءة الفولدر في مكان واحد. الحجم بيتقري من الملف نفسه (File.size بالبايت)؛
@@ -383,8 +410,7 @@ async function scanFolder(dir) {
     files.push({ ...f, size: size, mtime: mtime, hash: "", sizeErr: sizeErr });
   }
   files.sort((a, b) => a.path.localeCompare(b.path, "ar") || a.name.localeCompare(b.name, "ar"));
-  await readLog(); rebuildHashes();
-  const mig = migrateDone(); if (mig) await saveLog();
+  await readLog(); rebuildHashes();       // قراءة بس — مفيش أي كتابة في السجل أثناء الفحص
   refreshStats(); checkLog();
   return files.length;
 }
@@ -399,7 +425,9 @@ $("pick").onclick = async () => {
 
 // السجل ضايع = رفع من الأول من غير ما حد يقصد: نوقف ونقول، ما نرفعش أعمى
 function checkLog() {
-  const empty = Object.keys(doneMap).length === 0 && files.length > 0;
+  const ent = Object.keys(doneMap).length;
+  const empty = ent === 0 && files.length > 0;
+  const short = !empty && files.length >= 20 && ent < files.length * 0.5;   // السجل ناقص؟ بنقول بصراحة
   freshOk = !empty;
   const w = $("logWarn");
   if (empty) {
@@ -410,6 +438,14 @@ function checkLog() {
     $("allowRow").style.display = "";
     $("rebuildRow").style.display = "";
     $("start").disabled = true;
+  } else if (short) {
+    w.className = "msg warn";
+    w.innerHTML = "⚠ السجل فيه " + toArab(ent) + " مدخل بس من أصل " + toArab(files.length) + " ملف — يعني ناقص.<br>" +
+      "لو الفولدر ده اترفع قبل كده، يبقى في ملفات هتتحسب جديدة وهتترفع تاني. الأحسن: «استورد سجل رفع (JSON)» لو معاك نسخة، أو ابنيه من «" + INDEX_FILE + "» لو الملف ده موجود. الرفع شغال عادي لو عايز تكمل — بس راجع الأرقام الأول.";
+    w.style.display = "";
+    $("allowRow").style.display = "none";
+    $("rebuildRow").style.display = "";
+    $("start").disabled = !files.some(f => !isDone(f) && f.size <= MAX_SIZE);
   } else {
     w.style.display = "none";
     $("allowRow").style.display = "none";
@@ -477,24 +513,54 @@ $("idxPick").onchange = async () => {
   $("idxPick").value = "";
 };
 
+// نسخة احتياطية من السجل — عشان لو اتمسح مايبقاش ضايع للأبد
+$("logExport").onclick = () => {
+  const ent = Object.keys(doneMap).length;
+  if (!ent) { alert("السجل فاضي — مفيش حاجة تتصدّر."); return; }
+  dl("سجل_الرفع_" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(doneMap), "application/json");
+  const m = $("rebuildMsg");
+  m.className = "msg ok";
+  m.textContent = "تم: صدّرت السجل (" + toArab(ent) + " مدخل). احتفظ بالملف ده بره الفولدر كمان.";
+};
+$("logImportBtn").onclick = () => { if (!dirHandle) { alert("اختار الفولدر الأول."); return; } $("logImport").click(); };
+$("logImport").onchange = async () => {
+  const f = $("logImport").files[0]; if (!f) return;
+  const m = $("rebuildMsg");
+  let obj = null;
+  try { obj = JSON.parse(await f.text()); }
+  catch(e) { m.className = "msg err"; m.textContent = "الملف ده مش JSON صالح."; $("logImport").value = ""; return; }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) { m.className = "msg err"; m.textContent = "محتوى الملف مش سجل رفع (لازم يكون JSON فيه مفاتيح)."; $("logImport").value = ""; return; }
+  const before = Object.keys(doneMap).length;
+  let added = 0;
+  for (const k of Object.keys(obj)) { if (!doneMap[k]) { doneMap[k] = obj[k]; added++; } }
+  if (!added) { m.className = "msg muted"; m.textContent = "كل مدخلات الملف موجودة في السجل بالفعل — مفيش حاجة اتضافت."; $("logImport").value = ""; return; }
+  await saveLog(); rebuildHashes(); refreshStats(); checkLog();
+  m.className = "msg ok";
+  m.textContent = "تم: اتضاف " + toArab(added) + " مدخل للسجل (بقى " + toArab(Object.keys(doneMap).length) + " بدل " + toArab(before) + ") واتحفظ في «" + LOG_FILE + "» جوه الفولدر.";
+  $("logImport").value = "";
+};
+
 // كل ملف بيقع في خانة واحدة بس: مرفوع قبل كده / أكبر من الحد / هيتترفع.
 // الرقم اللي في الخانات والطابور والرسالة كلهم من هنا، فمستحيل يتناقضوا.
 function statsOf() {
-  const bigFiles = [], leftFiles = [], unsized = [];
-  const used = new Set(), how = { path: 0, ns: 0, nm: 0, hash: 0 };
+  const bigFiles = [], leftFiles = [], unsized = [], unresolved = [];
+  const how = { path: 0, hash: 0, assumed: 0 };
   let done = 0;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    const m = isDone(f, used);
-    if (m) { done++; how[m.how] = (how[m.how] || 0) + 1; continue; }
+    const m = matchOf(f);
+    if (m && m.kind === "done") { done++; how[m.how] = (how[m.how] || 0) + 1; continue; }
     if (typeof f.size !== "number") { unsized.push(f); continue; }   // مش معروف الحجم — مش كبير ولا هيتترفع
     if (f.size > MAX_SIZE) { bigFiles.push(f); continue; }
-    leftFiles.push(f);
+    leftFiles.push(f);                                              // اللي محتاج تأكيد بيتحسب هنا، مش مرفوع
+    if (m && m.kind === "suggest") unresolved.push({ f: f, key: m.key, why: m.why });
   }
   return { total: files.length, done: done, big: bigFiles.length, left: leftFiles.length,
            unsizedCount: unsized.length, bigFiles: bigFiles, leftFiles: leftFiles, unsized: unsized,
+           unresolved: unresolved, unresolvedCount: unresolved.length,
            how: how, logEntries: Object.keys(doneMap).length };
 }
+let curUnres = [];
 function mbText(bytes) { return (bytes / 1048576).toFixed(2) + " ميجا"; }
 function bytesText(bytes) { return String(bytes).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
 function refreshStats() {
@@ -513,12 +579,14 @@ function refreshStats() {
     $("sumCheck").textContent = toArab(s.done) + " + " + toArab(s.big) + (s.unsizedCount ? " + " + toArab(s.unsizedCount) + " (مش مقروء)" : "") + " + " + toArab(s.left) + " = " + toArab(s.total) + (ok ? " ✓" : " — فيه فرق، ابعتلي الصورة");
     $("sumCheck").className = "hint" + (ok ? "" : " err");
   } else { $("sumCheck").textContent = ""; }
+  curUnres = s.unresolved || [];
   $("doneDiag").textContent = s.total
-    ? ("السجل فيه " + toArab(s.logEntries) + " مدخل · اتطابق بالمسار " + toArab(s.how.path) +
-       " · بالاسم+الحجم " + toArab(s.how.ns) + " · بالاسم " + toArab(s.how.nm) +
+    ? ("السجل فيه " + toArab(s.logEntries) + " مدخل · اتطابق بالمسار+الحجم " + toArab(s.how.path) +
        (s.how.hash ? " · بالبصمة " + toArab(s.how.hash) : "") +
-       (doneDiag.migrated ? " · اتصلّح " + toArab(doneDiag.migrated) + " مدخل" : ""))
+       (s.how.assumed ? " · اتأكد في الجلسة " + toArab(s.how.assumed) : "") +
+       (s.unresolvedCount ? " · " + toArab(s.unresolvedCount) + " ملف محتاج تأكيد (مش محسوب مرفوع)" : ""))
     : "";
+  renderUnres(s);
   // أكبر ٥ ملفات في الفولدر — عشان أي رقم غلط في الحجم يبان فورًا
   const sized = files.filter(f => typeof f.size === "number").sort((a, b) => b.size - a.size).slice(0, 5);
   $("bigTop").textContent = sized.length ? "أكبر ٥ ملفات: " + sized.map(f => f.name + " — " + mbText(f.size) + " (" + bytesText(f.size) + " بايت)").join(" · ") : "";
