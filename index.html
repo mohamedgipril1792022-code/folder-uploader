@@ -42,7 +42,7 @@
 <div class="wrap">
   <header>
     <h1>رفع فولدر لبوت تليجرام</h1>
-    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٨ · ٥-١٢-٢٠٢٦</span>
+    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ١٠ · ٥-١٢-٢٠٢٦</span>
   </header>
 
   <div class="card">
@@ -78,6 +78,7 @@
     <div class="msg" id="sumMsg"></div>
     <div class="hint" id="sumCheck" style="margin-top:4px"></div>
     <div class="hint" id="bigTop" style="margin-top:2px"></div>
+    <div class="hint" id="doneDiag" style="margin-top:2px"></div>
     <div class="msg err" id="logWarn" style="display:none"></div>
     <div class="row" id="allowRow" style="display:none;margin-top:10px">
       <button class="btn-sec" id="allowFresh">أعرف إن ده فولدر جديد — ارفع الكل</button>
@@ -114,6 +115,13 @@
       <ul id="retry"></ul>
       <button class="btn-sec" id="retryBtn">حاول تاني</button>
     </div>
+    <div id="failBox" style="display:none">
+      <h2 style="margin-top:16px">أخطاء الرفع — التفاصيل زي ما تليجرام رجّعها <span class="m" id="failCount"></span></h2>
+      <div class="hint" style="margin-top:0">كل سطر: اسم الملف، كود HTTP، وكود ووصف الخطأ من تليجرام نفسه. نزّل القايمة وابعتها لصاحب البوت.</div>
+      <div class="row"><button class="btn-sec" id="failTxt">⬇︎ نزّل (txt)</button><button class="btn-sec" id="failCsv">⬇︎ نزّل (CSV)</button><button class="btn-sec" id="failClear">امسح القايمة</button></div>
+      <ul id="failList" style="list-style:none;margin:8px 0 0;padding:0;font-size:14px;line-height:1.9;overflow-wrap:anywhere;word-break:break-word"></ul>
+      <pre id="firstFail" style="white-space:pre-wrap;font-size:12px;background:#f6f7f9;border:1px solid var(--line);border-radius:8px;padding:8px;max-height:240px;overflow:auto;direction:ltr;text-align:left"></pre>
+    </div>
   </div>
 
   <div class="card">
@@ -133,7 +141,7 @@
 </div>
 
 <script>
-const VERSION = "٨", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص", "٦": "٥-١٢-٢٠٢٦ — عدّاد واحد للخانات كلها + سطر جمع", "٧": "٥-١٢-٢٠٢٦ — حجم الملف بالبايت والحجم الظاهر، وملفات مش مقروءة تتعرض لوحدها", "٨": "٥-١٢-٢٠٢٦ — فحص الحجم بالسالب/الرقم، وأكبر ٥ ملفات ظاهرة" };
+const VERSION = "١٠", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات", "٥": "٥-١٢-٢٠٢٦ — اسم البوت الصح في النص", "٦": "٥-١٢-٢٠٢٦ — عدّاد واحد للخانات كلها + سطر جمع", "٧": "٥-١٢-٢٠٢٦ — حجم الملف بالبايت والحجم الظاهر، وملفات مش مقروءة تتعرض لوحدها", "٨": "٥-١٢-٢٠٢٦ — فحص الحجم بالسالب/الرقم، وأكبر ٥ ملفات ظاهرة" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -162,8 +170,47 @@ async function tg(method, body) {
   const token = $("token").value.trim();
   if (!token) throw new Error("اكتب توكن البوت الأول.");
   const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", body });
-  let j; try { j = await r.json(); } catch(e) { throw new Error("رد غير مفهوم من تليجرام (" + r.status + ")"); }
+  const txt = await r.text();
+  let j = null;
+  try { j = JSON.parse(txt); }
+  catch(e) { j = { ok: false, error_code: r.status, description: "رد غير مفهوم من تليجرام (مش JSON)" }; }
+  j.__http = r.status;                                  // كود HTTP الحقيقي
+  j.__raw = String(txt).slice(0, 2000);                 // الرد كامل (مقتطع) للتشخيص
   return j;
+}
+
+// ── سجل الأخطاء: كل ملف فشل، بكود HTTP ووصف تليجرام ──
+let failLog = [], firstFail = null;
+const nowText = () => new Date().toLocaleString("ar-EG");
+function saveFails() { try { ls.set("tg_fails", JSON.stringify(failLog.slice(-400))); } catch(e) {} }
+function renderFirstFail() {
+  const el = $("firstFail"); if (!el) return;
+  el.textContent = firstFail ? ("أول خطأ بالتفصيل: " + (firstFail.path ? firstFail.path + " / " : "") + firstFail.name + "\nHTTP " + (firstFail.status || "؟") + " · error_code " + (firstFail.code || "—") + "\n" + (firstFail.desc || "") + "\n\nالرد الخام من تليجرام:\n" + (firstFail.raw || "—")) : "";
+}
+function renderFails() {
+  const box = $("failBox"), ul = $("failList");
+  if (!box || !ul) return;
+  ul.innerHTML = "";
+  failLog.forEach((f, i) => {
+    const li = document.createElement("li");
+    li.textContent = toArab(i + 1) + ") " + (f.path ? f.path + " / " : "") + f.name + " — HTTP " + (f.status || "؟") +
+      (f.code && f.code !== f.status ? " · كود " + f.code : "") + " — " + (f.desc || "مفيش وصف");
+    ul.appendChild(li);
+  });
+  $("failCount").textContent = failLog.length ? "(" + toArab(failLog.length) + ")" : "";
+  box.style.display = failLog.length ? "" : "none";
+}
+function pushFail(o) {
+  failLog.push(o); saveFails();
+  if (!firstFail) { firstFail = o; renderFirstFail(); }
+  renderFails();
+}
+function dl(name, text, mime) {
+  const b = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(b); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 function setupMsg(t, c) { $("setupMsg").textContent = t; $("setupMsg").className = "msg " + (c || ""); }
 
@@ -259,11 +306,65 @@ async function saveLog() {
 }
 
 let doneHashes = new Set();
-function rebuildHashes() { doneHashes = new Set(Object.values(doneMap).map(r => r.hash).filter(Boolean)); }
-function isDone(f) {
-  const rec = doneMap[keyOf(f.path + "/" + f.name, f.size)];
-  if (rec) return true;
-  return $("hashDup").checked && f.hash && doneHashes.has(f.hash);
+let byNameSize = new Map(), byName = new Map(), doneDiag = { migrated: 0 };
+function rebuildHashes() { doneHashes = new Set(Object.values(doneMap).map(r => r.hash).filter(Boolean)); buildDoneIndex(); }
+
+// فهرس السجل بأكتر من شكل: مسار+حجم (الأساسي)، اسم+حجم، واسم لوحده.
+// عشان لو الفولدر اتفتح من مكان تاني أو المدخلات قديمة، المرفوع يفضل مرفوع.
+function buildDoneIndex() {
+  byNameSize = new Map(); byName = new Map();
+  for (const k of Object.keys(doneMap)) {
+    const rec = doneMap[k] || {};
+    const bar = k.lastIndexOf("|");
+    const sz = bar >= 0 ? k.slice(bar + 1) : "";
+    const pn = bar >= 0 ? k.slice(0, bar) : k;
+    const nm = rec.name || pn.slice(pn.lastIndexOf("/") + 1);
+    const ns = nm + "|" + (rec.size != null ? rec.size : sz);
+    if (!byNameSize.has(ns)) byNameSize.set(ns, []);
+    byNameSize.get(ns).push(k);
+    if (!byName.has(nm)) byName.set(nm, []);
+    byName.get(nm).push(k);
+  }
+}
+// بيرجّع false أو { how, key } — how: path | ns | nm | hash
+function isDone(f, used) {
+  const exact = keyOf(f.path + "/" + f.name, f.size);
+  if (doneMap[exact]) { if (used) used.add(exact); return { how: "path", key: exact }; }
+  if ($("hashDup") && $("hashDup").checked && f.hash && doneHashes.has(f.hash)) return { how: "hash", key: "" };
+  const pick = (arr, checkSize) => {
+    if (!arr) return null;
+    for (const k of arr) {
+      if (used && used.has(k)) continue;
+      if (checkSize) {
+        const rec = doneMap[k] || {};
+        if (rec.size != null && f.size != null && Number(rec.size) !== Number(f.size)) continue;
+      }
+      return k;
+    }
+    return null;
+  };
+  let k = pick(byNameSize.get(f.name + "|" + f.size), false);
+  if (k) { if (used) used.add(k); return { how: "ns", key: k }; }
+  k = pick(byName.get(f.name), true);
+  if (k) { if (used) used.add(k); return { how: "nm", key: k }; }
+  return false;
+}
+// ترحيل: أي ملف اتطابق بالاسم بس، بنكتب له مفتاح المسار الصح كمان — السجل القديم بيفضل زي ما هو
+function migrateDone() {
+  const used = new Set(); let n = 0;
+  for (const f of files) {
+    const exact = keyOf(f.path + "/" + f.name, f.size);
+    if (doneMap[exact]) { used.add(exact); continue; }
+    const m = isDone(f, used);
+    if (m && m.key && (m.how === "ns" || m.how === "nm")) {
+      const rec = doneMap[m.key] || {};
+      doneMap[exact] = { ...rec, name: f.name, path: f.path, size: f.size, mtime: f.mtime, migratedFrom: m.key };
+      n++;
+    }
+  }
+  doneDiag.migrated = n;
+  if (n) buildDoneIndex();
+  return n;
 }
 
 // قراءة الفولدر في مكان واحد. الحجم بيتقري من الملف نفسه (File.size بالبايت)؛
@@ -282,7 +383,9 @@ async function scanFolder(dir) {
     files.push({ ...f, size: size, mtime: mtime, hash: "", sizeErr: sizeErr });
   }
   files.sort((a, b) => a.path.localeCompare(b.path, "ar") || a.name.localeCompare(b.name, "ar"));
-  await readLog(); rebuildHashes(); refreshStats(); checkLog();
+  await readLog(); rebuildHashes();
+  const mig = migrateDone(); if (mig) await saveLog();
+  refreshStats(); checkLog();
   return files.length;
 }
 $("pick").onclick = async () => {
@@ -378,16 +481,19 @@ $("idxPick").onchange = async () => {
 // الرقم اللي في الخانات والطابور والرسالة كلهم من هنا، فمستحيل يتناقضوا.
 function statsOf() {
   const bigFiles = [], leftFiles = [], unsized = [];
+  const used = new Set(), how = { path: 0, ns: 0, nm: 0, hash: 0 };
   let done = 0;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    if (isDone(f)) { done++; continue; }
+    const m = isDone(f, used);
+    if (m) { done++; how[m.how] = (how[m.how] || 0) + 1; continue; }
     if (typeof f.size !== "number") { unsized.push(f); continue; }   // مش معروف الحجم — مش كبير ولا هيتترفع
     if (f.size > MAX_SIZE) { bigFiles.push(f); continue; }
     leftFiles.push(f);
   }
   return { total: files.length, done: done, big: bigFiles.length, left: leftFiles.length,
-           unsizedCount: unsized.length, bigFiles: bigFiles, leftFiles: leftFiles, unsized: unsized };
+           unsizedCount: unsized.length, bigFiles: bigFiles, leftFiles: leftFiles, unsized: unsized,
+           how: how, logEntries: Object.keys(doneMap).length };
 }
 function mbText(bytes) { return (bytes / 1048576).toFixed(2) + " ميجا"; }
 function bytesText(bytes) { return String(bytes).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
@@ -407,6 +513,12 @@ function refreshStats() {
     $("sumCheck").textContent = toArab(s.done) + " + " + toArab(s.big) + (s.unsizedCount ? " + " + toArab(s.unsizedCount) + " (مش مقروء)" : "") + " + " + toArab(s.left) + " = " + toArab(s.total) + (ok ? " ✓" : " — فيه فرق، ابعتلي الصورة");
     $("sumCheck").className = "hint" + (ok ? "" : " err");
   } else { $("sumCheck").textContent = ""; }
+  $("doneDiag").textContent = s.total
+    ? ("السجل فيه " + toArab(s.logEntries) + " مدخل · اتطابق بالمسار " + toArab(s.how.path) +
+       " · بالاسم+الحجم " + toArab(s.how.ns) + " · بالاسم " + toArab(s.how.nm) +
+       (s.how.hash ? " · بالبصمة " + toArab(s.how.hash) : "") +
+       (doneDiag.migrated ? " · اتصلّح " + toArab(doneDiag.migrated) + " مدخل" : ""))
+    : "";
   // أكبر ٥ ملفات في الفولدر — عشان أي رقم غلط في الحجم يبان فورًا
   const sized = files.filter(f => typeof f.size === "number").sort((a, b) => b.size - a.size).slice(0, 5);
   $("bigTop").textContent = sized.length ? "أكبر ٥ ملفات: " + sized.map(f => f.name + " — " + mbText(f.size) + " (" + bytesText(f.size) + " بايت)").join(" · ") : "";
@@ -514,7 +626,7 @@ async function uploadQueue(queue) {
   running = true;
   $("start").style.display = "none"; $("fresh").style.display = "none"; $("stop").style.display = ""; $("stop").disabled = false; $("pick").disabled = true;
   try { await navigator.wakeLock.request("screen"); } catch(e) {}
-  let sent = 0, fails = 0, sinceSave = 0, bytes = 0;
+  let sent = 0, fails = 0, sinceSave = 0, bytes = 0, gap = GAP_MS, slowCount = 0, fatal = "";
   const t0 = Date.now();
   for (const f of queue) {
     if (!running) break;
@@ -524,7 +636,7 @@ async function uploadQueue(queue) {
     const eta = secs >= 3600 ? `${toArab(Math.floor(secs/3600))} ساعة و${toArab(Math.round(secs%3600/60))} دقيقة` : `${toArab(Math.max(1, Math.round(secs/60)))} دقيقة`;
     const speed = sent ? (bytes / ((Date.now() - t0) / 1000) / 1048576).toFixed(2) + " ميجا/ث" : "—";
     $("progress").textContent = `بيرفع: ${f.name} — فاضل ${toArab(left)} (حوالي ${eta}) · ${speed}`;
-    let ok = false;
+    let ok = false, lastErr = null;
     for (let attempt = 0; attempt < 5 && !ok; attempt++) {
       try {
         const file = await f.h.getFile();
@@ -537,20 +649,37 @@ async function uploadQueue(queue) {
         if (j.ok) {
           doneMap[keyOf(f.path + "/" + f.name, f.size)] = { name: f.name, path: f.path, size: f.size, mtime: f.mtime, hash: f.hash, msg: j.result.message_id, at: Math.floor(Date.now()/1000) };
           bytes += f.size; ok = true;
+          gap = Math.max(GAP_MS, Math.round(gap * 0.9));        // رجوع بالراحة للسرعة العادية
         } else if (j.error_code === 429) {
-          const w = ((j.parameters && j.parameters.retry_after) || 30) + 1;
-          $("progress").textContent = `تليجرام طالب استراحة ${toArab(w)} ثانية…`;
-          await sleep(w * 1000);
+          const w = Number((j.parameters && j.parameters.retry_after) || 30) || 30;
+          slowCount++;
+          gap = Math.min(20000, Math.max(2500, gap * 2));       // تبطيء تلقائي بعد حد السرعة
+          $("progress").textContent = `تليجرام طالب استراحة ${toArab(w)} ثانية… (بطّأت الرفع لـ ${(gap / 1000).toFixed(1)} ثانية بين الملفات)`;
+          addLog(`⏳ حد سرعة (429) — استنيت ${toArab(w)} ثانية وبطّأت الرفع تلقائيًا`, "warn");
+          pushFail({ name: f.name, path: f.path, size: f.size, status: j.__http, code: 429,
+                     desc: "Too Many Requests — retry_after=" + w + " · " + (j.description || ""), raw: j.__raw, at: nowText() });
+          await sleep((w + 1) * 1000);
         } else {
-          addLog(`✗ ${f.name}: ${j.description}`, "err");
-          if (j.error_code === 400 || j.error_code === 403) break;
+          lastErr = { name: f.name, path: f.path, size: f.size, status: j.__http, code: j.error_code || 0,
+                      desc: j.description || "مفيش وصف", raw: j.__raw, at: nowText() };
+          addLog(`✗ ${f.name}: HTTP ${j.__http || "؟"} ${j.error_code || ""} — ${j.description || "مفيش وصف"}`, "err");
+          const d = String(j.description || "").toLowerCase();
+          if (j.error_code === 401 || j.error_code === 403 || d.includes("chat not found") ||
+              d.includes("unauthorized") || d.includes("bot was blocked") || d.includes("deactivated")) {
+            fatal = `الرفع وقف: توكن أو رقم محادثة غلط — HTTP ${j.__http || "؟"} · ${j.description || ""}`;
+            break;
+          }
+          if (j.error_code === 400 || j.error_code === 404 || j.error_code === 413) break;   // أخطاء مش هتتحل بإعادة المحاولة
           await sleep(5000);
         }
       } catch (e) {
-        addLog(`⚠ مشكلة نت — هيحاول تاني (${f.name})`, "warn");
+        lastErr = { name: f.name, path: f.path, size: f.size, status: 0, code: 0,
+                    desc: "شبكة/متصفح: " + (e && e.message ? e.message : String(e)), raw: "", at: nowText() };
+        addLog(`⚠ مشكلة نت — هيحاول تاني (${f.name}): ${e && e.message ? e.message : e}`, "warn");
         await sleep(15000);
       }
     }
+    if (!ok && lastErr) pushFail(lastErr);
     if (ok) {
       sent++; fails = 0; sinceSave++;
       addLog(`✓ ${f.path ? f.path + " / " : ""}${f.name} — ${fmtSize(f.size)}`, "ok");
@@ -561,12 +690,14 @@ async function uploadQueue(queue) {
       failed.push(f);
       if (++fails >= 5) { addLog("وقفت بعد ٥ أخطاء ورا بعض — راجع النت أو الإعدادات.", "err"); break; }
     }
-    await sleep(GAP_MS);
+    if (fatal) { addLog("⛔ " + fatal, "err"); break; }
+    await sleep(gap);
   }
   await saveLog();
   running = false;
   $("start").style.display = ""; $("stop").style.display = "none"; $("fresh").style.display = ""; $("pick").disabled = false;
-  $("progress").textContent = `خلص: اترفع ${toArab(sent)} من ${toArab(queue.length)}` + (failed.length ? ` — فشل ${toArab(failed.length)}` : "");
+  $("progress").textContent = `خلص: اترفع ${toArab(sent)} من ${toArab(queue.length)}` + (failed.length ? ` — فشل ${toArab(failed.length)}` : "") + (failLog.length ? ` — فيه ${toArab(failLog.length)} خطأ مسجّل تحت` : "") + (slowCount ? ` · تبطيء تلقائي ${toArab(slowCount)} مرة` : "");
+  if (fatal) { $("progress").textContent += " — " + fatal; $("progress").className = "msg err"; }
   if (failed.length) {
     $("retryBox").style.display = "";
     $("retry").innerHTML = failed.map(f => `<li>✗ ${f.path ? f.path + " / " : ""}${f.name} (${fmtSize(f.size)})</li>`).join("");
@@ -579,6 +710,30 @@ $("start").onclick = () => {
   uploadQueue(queue);
 };
 $("retryBtn").onclick = () => { const q = failed.slice(); failed = []; $("retryBox").style.display = "none"; uploadQueue(q); };
+
+$("failTxt").onclick = () => {
+  if (!failLog.length) { alert("مفيش أخطاء مسجلة."); return; }
+  const lines = failLog.map((f, i) => `${i + 1}) ${f.path ? f.path + " / " : ""}${f.name} | ${fmtSize(f.size)} (${f.size} بايت) | HTTP ${f.status || "؟"} | error_code ${f.code || "—"} | ${f.desc} | ${f.at}`);
+  dl("أخطاء_الرفع_" + Date.now() + ".txt",
+     "أخطاء رفع تليجرام — " + new Date().toLocaleString("ar-EG") + "\n\n" + lines.join("\n") +
+     "\n\n=== أول خطأ بالتفصيل ===\n" + (firstFail ? JSON.stringify(firstFail, null, 2) : "—") + "\n");
+};
+$("failCsv").onclick = () => {
+  if (!failLog.length) { alert("مفيش أخطاء مسجلة."); return; }
+  const esc = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const rows = [["#", "name", "path", "size_bytes", "http_status", "error_code", "description", "time"].map(esc).join(",")];
+  failLog.forEach((f, i) => rows.push([i + 1, f.name, f.path, f.size, f.status, f.code, f.desc, f.at].map(esc).join(",")));
+  dl("upload-errors-" + Date.now() + ".csv", "\uFEFF" + rows.join("\r\n"), "text/csv;charset=utf-8");
+};
+$("failClear").onclick = () => {
+  if (!failLog.length) return;
+  if (!confirm("تمسح قايمة الأخطاء؟")) return;
+  failLog = []; firstFail = null; ls.set("tg_fails", "[]"); renderFails(); renderFirstFail();
+};
+try {
+  const saved = JSON.parse(ls.get("tg_fails") || "[]");
+  if (Array.isArray(saved) && saved.length) { failLog = saved; firstFail = saved[0]; renderFails(); renderFirstFail(); }
+} catch(e) {}
 
 // تشغيل ليلي
 $("nightOn").checked = ls.get("tg_night") === "1";
