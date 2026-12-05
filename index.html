@@ -42,7 +42,7 @@
 <div class="wrap">
   <header>
     <h1>رفع فولدر لبوت تليجرام</h1>
-    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٣ · ٥-١٢-٢٠٢٦</span>
+    <span class="ver" id="ver" title="اضغط لعرض تاريخ النسخة">نسخة ٤ · ٥-١٢-٢٠٢٦</span>
   </header>
 
   <div class="card">
@@ -80,6 +80,11 @@
     <div class="row" id="allowRow" style="display:none;margin-top:10px">
       <button class="btn-sec" id="allowFresh">أعرف إن ده فولدر جديد — ارفع الكل</button>
     </div>
+    <div class="row" id="rebuildRow" style="display:none;margin-top:10px">
+      <button class="btn-sec" id="rebuildLog">📑 ابنِ سجل الرفع من فهرس الملفات</button>
+      <input type="file" id="idxPick" accept=".html,text/html" style="display:none">
+    </div>
+    <div class="msg" id="rebuildMsg"></div>
     <div id="bigBox" style="display:none;margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
       <h2 style="font-size:15px;margin:0 0 8px">ملفات أكبر من ٥٠ ميجا (حد تيليجرام — مش هتترفع)</h2>
       <ul id="bigList" style="list-style:none;margin:0;padding:0;font-size:14px;line-height:1.9"></ul>
@@ -122,7 +127,7 @@
 </div>
 
 <script>
-const VERSION = "٣", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا" };
+const VERSION = "٤", VERSIONS = { "١": "٣-١٢-٢٠٢٦", "٢": "٤-١٢-٢٠٢٦ — رسائل خطأ واضحة للاتصال", "٣": "٥-١٢-٢٠٢٦ — تحذير لو السجل ضايع، وقسم للملفات أكبر من ٥٠ ميجا", "٤": "٥-١٢-٢٠٢٦ — بناء سجل الرفع من فهرس الملفات" };
 const LOG_FILE = "سجل الرفع.json";
 const INDEX_FILE = "فهرس الملفات.html";
 const MAX_SIZE = 50 * 1024 * 1024;
@@ -281,10 +286,12 @@ function checkLog() {
       "لو الفولدر ده اترفع قبل كده، يبقى السجل ضاع: رجّع ملف «" + LOG_FILE + "» جنب الملفات (أو استخدم «" + INDEX_FILE + "» اللي اتولد قبل كده) واختار الفولدر تاني. <b>مش هرفع حاجة من غير ما تقرر.</b>";
     w.style.display = "";
     $("allowRow").style.display = "";
+    $("rebuildRow").style.display = "";
     $("start").disabled = true;
   } else {
     w.style.display = "none";
     $("allowRow").style.display = "none";
+    $("rebuildRow").style.display = "none";
     $("start").disabled = !files.some(f => !isDone(f) && f.size <= MAX_SIZE);
   }
 }
@@ -295,6 +302,57 @@ $("allowFresh").onclick = () => {
   w.innerHTML = "تمام — هيرفع كل حاجة من الأول لأنك أكدت إن الفولدر جديد. (لو ده غلط، اقفل الصفحة وارجع السجل قبل ما تبدأ.)";
   $("allowRow").style.display = "none";
   $("start").disabled = !files.some(f => !isDone(f) && f.size <= MAX_SIZE);
+};
+
+// السجل ضاع؟ ينفع يتبنى من «فهرس الملفات.html» اللي الصفحة ولّدته قبل كده — بنفس شكل المفتاح
+function parseIndex(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const out = [];
+  doc.querySelectorAll("#t tbody tr").forEach(tr => {
+    const td = tr.querySelectorAll("td");
+    if (td.length < 3) return;
+    const name = (td[0].textContent || "").trim();
+    const path = (td[1].textContent || "").trim();
+    const a = tr.querySelector("a");
+    if (name) out.push({ name, path, link: a ? (a.getAttribute("href") || "") : "" });
+  });
+  return out;
+}
+async function buildLogFromIndex(text) {
+  const rows = parseIndex(text);
+  if (!rows.length) return { ok: false, msg: "مفيش صفوف في الملف ده — اتأكد إنه «" + INDEX_FILE + "» اللي الصفحة ولّدته." };
+  const byKey = {};
+  files.forEach(f => { byKey[f.path + "/" + f.name] = f; });
+  const built = {};
+  let made = 0, missing = 0;
+  rows.forEach(r => {
+    const f = byKey[r.path + "/" + r.name];
+    if (!f) { missing++; return; }
+    const mid = (r.link.match(/\/(\d+)\s*$/) || [])[1];
+    built[keyOf(f.path + "/" + f.name, f.size)] = { name: f.name, path: f.path, size: f.size, mtime: f.mtime, hash: "", msg: mid ? +mid : 0, at: 0 };
+    made++;
+  });
+  if (!made) return { ok: false, msg: "مطابقة صفر — المسارات في الفهرس مش زي الفولدر الحالي. اتأكد إنك مختار نفس الفولدر اللي فوق." };
+  doneMap = built;
+  await saveLog();
+  rebuildHashes(); refreshStats(); checkLog();
+  return { ok: true, msg: "تم: السجل اتبنى بـ" + toArab(made) + " ملف" + (missing ? " — و" + toArab(missing) + " صف في الفهرس مش موجود في الفولدر الحالي" : "") + ". دلوقتي «ابدأ الرفع» هيرفع الناقص بس." };
+}
+$("rebuildLog").onclick = async () => {
+  const m = $("rebuildMsg");
+  m.className = "msg muted"; m.textContent = "بيقرأ الفهرس…";
+  let text = null;
+  try { const fh = await dirHandle.getFileHandle(INDEX_FILE); text = await (await fh.getFile()).text(); } catch(e) {}
+  if (!text) { m.textContent = "مفيش «" + INDEX_FILE + "» جوه الفولدر — اختاره من الجهاز."; $("idxPick").click(); return; }
+  const r = await buildLogFromIndex(text);
+  m.className = "msg " + (r.ok ? "ok" : "err"); m.textContent = r.msg;
+};
+$("idxPick").onchange = async () => {
+  const f = $("idxPick").files[0]; if (!f) return;
+  const r = await buildLogFromIndex(await f.text());
+  const m = $("rebuildMsg");
+  m.className = "msg " + (r.ok ? "ok" : "err"); m.textContent = r.msg;
+  $("idxPick").value = "";
 };
 
 function refreshStats() {
